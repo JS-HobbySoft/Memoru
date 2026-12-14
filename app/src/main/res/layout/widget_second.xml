@@ -12,12 +12,4 @@
             android:paddingTop="6dp"
             android:paddingBottom="12dp"/>
 
-        <ImageButton
-            android:id="@+id/button"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/refresh_button"
-            android:src="@android:drawable/ic_popup_sync"
-            android:background="@null"/>
-
 </LinearLayout>
