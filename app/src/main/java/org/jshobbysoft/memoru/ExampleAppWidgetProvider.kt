@@ -1,17 +1,20 @@
 package org.jshobbysoft.memoru
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 
 class ExampleAppWidgetProvider : AppWidgetProvider() {
@@ -22,47 +25,106 @@ class ExampleAppWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        startUpdating(context)
+        startTicker(context)
         updateWidget(context)
+        scheduleNextUpdate(context)
     }
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        startUpdating(context)
+        startTicker(context)
+        updateWidget(context)
+        scheduleNextUpdate(context)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        stopUpdating()
+        stopTicker()
+        cancelNextUpdate(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        startUpdating(context)
+        startTicker(context)
         updateWidget(context)
+        if (intent.action == ACTION_LIVE_UPDATE || intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+            scheduleNextUpdate(context)
+        }
     }
 
     companion object {
-        private val handler = Handler(Looper.getMainLooper())
-        private var updateRunnable: Runnable? = null
-        private var isRunning = false
+        const val ACTION_LIVE_UPDATE = "org.jshobbysoft.memoru.ACTION_LIVE_UPDATE"
 
-        fun startUpdating(context: Context) {
-            if (isRunning) return
-            isRunning = true
-            updateRunnable = object : Runnable {
-                override fun run() {
-                    updateWidget(context.applicationContext)
-                    handler.postDelayed(this, 1000L)
+        private val handler = Handler(Looper.getMainLooper())
+        private var tickerRunnable: Runnable? = null
+        private var isTickerRunning = false
+
+        fun startTicker(context: Context) {
+            if (!isTickerRunning) {
+                isTickerRunning = true
+                tickerRunnable = object : Runnable {
+                    override fun run() {
+                        updateWidget(context.applicationContext)
+                        handler.postDelayed(this, 1000L)
+                    }
                 }
+                handler.post(tickerRunnable!!)
             }
-            handler.post(updateRunnable!!)
         }
 
-        fun stopUpdating() {
-            updateRunnable?.let { handler.removeCallbacks(it) }
-            updateRunnable = null
-            isRunning = false
+        fun stopTicker() {
+            tickerRunnable?.let { handler.removeCallbacks(it) }
+            tickerRunnable = null
+            isTickerRunning = false
+        }
+
+        private fun scheduleNextUpdate(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                ?: return
+
+            val intent = Intent(context, ExampleAppWidgetProvider::class.java).apply {
+                action = ACTION_LIVE_UPDATE
+            }
+
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val triggerAtMillis = System.currentTimeMillis() + 5000L
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.setExact(AlarmManager.RTC, triggerAtMillis, pendingIntent)
+                } else {
+                    alarmManager.set(AlarmManager.RTC, triggerAtMillis, pendingIntent)
+                }
+            } catch (_: Exception) {
+                alarmManager.set(AlarmManager.RTC, triggerAtMillis, pendingIntent)
+            }
+        }
+
+        private fun cancelNextUpdate(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                ?: return
+
+            val intent = Intent(context, ExampleAppWidgetProvider::class.java).apply {
+                action = ACTION_LIVE_UPDATE
+            }
+
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            if (pendingIntent != null) {
+                alarmManager.cancel(pendingIntent)
+                pendingIntent.cancel()
+            }
         }
 
         fun updateWidget(context: Context) {
@@ -99,35 +161,25 @@ class ExampleAppWidgetProvider : AppWidgetProvider() {
                     "$dateStringForWidgetUpdate\nsince $userDateAndTimeFromPickers"
                 }
 
-                // Get the layout for the widget
-                val views = RemoteViews(
-                    context.packageName,
-                    R.layout.widget_second
-                )
-
+                val views = RemoteViews(context.packageName, R.layout.widget_second)
                 views.setTextViewText(R.id.widget_TV, textForWidget)
 
-                // update text colors based on preference settings
-                when (val colorOfText = memNumbersArray[8]) {
+                when (memNumbersArray[8]) {
                     "red" -> views.setTextColor(R.id.widget_TV, context.getColor(R.color.red))
                     "green" -> views.setTextColor(R.id.widget_TV, context.getColor(R.color.green))
                     "blue" -> views.setTextColor(R.id.widget_TV, context.getColor(R.color.blue))
                     "black" -> views.setTextColor(R.id.widget_TV, context.getColor(R.color.black))
                     "white" -> views.setTextColor(R.id.widget_TV, context.getColor(R.color.white))
-                    else -> println(colorOfText)
                 }
 
-                // Create an intent to launch the app when the textview is clicked
                 val pendingIntentLaunchActivity: PendingIntent = PendingIntent.getActivity(
                     context,
                     0,
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-
                 views.setOnClickPendingIntent(R.id.widget_TV, pendingIntentLaunchActivity)
 
-                // Tell the AppWidgetManager to perform an update on the current widget layout
                 val appWidgetManager = AppWidgetManager.getInstance(context)
                 val componentName = ComponentName(context, ExampleAppWidgetProvider::class.java)
                 appWidgetManager.updateAppWidget(componentName, views)
@@ -142,7 +194,7 @@ class ExampleAppWidgetProvider : AppWidgetProvider() {
                 val remaining = Duration.between(then, now)
 
                 String.format(
-                    java.util.Locale.US,
+                    Locale.US,
                     "%02d days %02d hours %02d min %02d sec",
                     abs(remaining.seconds / 86400),
                     abs((remaining.seconds % 86400) / 3600),
